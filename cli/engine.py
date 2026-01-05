@@ -73,7 +73,7 @@ SECRET_PATTERNS = [
     (re.compile(r'(sk-[a-zA-Z0-9]{48})'), "OpenAI API Key"),
     (re.compile(r'(SG\.[a-zA-Z0-9_-]{22}\.[a-zA-Z0-9_-]{43})'), "SendGrid API Key"),
     (re.compile(r'(key-[a-zA-Z0-9]{32})'), "Mailgun API Key"),
-    (re.compile(r'(AC[a-zA-Z0-9]{32})'), "Twilio Account SID"),
+    (re.compile(r'\b(AC[a-f0-9]{32})\b'), "Twilio Account SID"),
 ]
 
 # Email pattern
@@ -320,11 +320,35 @@ class JSAnalyzerEngine:
         if not value or '@' not in value:
             return False
 
+        parts = value.split('@')
+        if len(parts) != 2:
+            return False
+
+        local_part, domain = parts
+
+        # Filter minified code artifacts
+        if len(local_part) < 3 or len(domain) < 5:
+            return False
+
+        # Domain must have a dot and valid TLD
+        if '.' not in domain:
+            return False
+
+        tld = domain.split('.')[-1].lower()
+        if len(tld) < 2 or len(tld) > 6:
+            return False
+
+        # Reject mixed case domains (minified code artifact)
+        if domain != domain.lower() and domain != domain.upper():
+            # Check if it's suspicious pattern like "Xg.JS" or "BGN.lT"
+            if len(domain) < 8:
+                return False
+
         val_lower = value.lower()
-        domain = value.split('@')[-1].lower()
+        domain_lower = domain.lower()
 
         fake_domains = {'example.com', 'test.com', 'domain.com', 'placeholder.com', 'email.com'}
-        if domain in fake_domains:
+        if domain_lower in fake_domains:
             return False
 
         invalid = ('example', 'test', 'placeholder', 'noreply', 'no-reply')
