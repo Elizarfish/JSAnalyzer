@@ -1,157 +1,147 @@
-# JS Analyzer - Burp Suite Extension by Jensec (https://x.com/_jensec)
+# JS Analyzer
 
-A powerful Burp Suite extension for JavaScript static analysis. Extracts API endpoints, URLs, secrets, and email addresses from JavaScript files with intelligent noise filtering. The goal is reduce noise as much as possible to ensure the accuracy
-
-![Burp Suite](https://img.shields.io/badge/Burp%20Suite-Extension-orange)
-![Python](https://img.shields.io/badge/Python-Jython%202.7-blue)
-![License](https://img.shields.io/badge/License-MIT-green)
+JavaScript static analysis tool for pentesters and bug bounty hunters. Extract API endpoints, secrets, URLs, emails and sensitive file references from JavaScript files.
 
 ## Features
 
-- **Endpoint Detection** - Finds API paths, REST endpoints, OAuth URLs, admin routes
-- **URL Extraction** - Extracts full URLs including cloud storage (AWS S3, Azure, GCP)
-- **Secret Scanning** - Detects API keys, tokens, credentials (AWS, Stripe, GitHub, Slack, JWT, etc.)
-- **Email Extraction** - Finds email addresses in JS code
-- **File Detection** - Detects references to sensitive files (.sql, .csv, .bak, .env, .pdf, etc.)
+- **Endpoint Detection** - API paths, REST endpoints, OAuth URLs, admin routes
+- **Secret Scanning** - AWS keys, Google API, Stripe, GitHub PAT, Slack, JWT, database URIs
+- **URL Extraction** - Full URLs including cloud storage (S3, Azure Blob, GCS)
+- **Email Detection** - Email addresses in JS code
+- **File References** - Sensitive files (.sql, .env, .bak, .key, etc.)
 - **Smart Filtering** - Removes noise from XML namespaces, module imports, build artifacts
-- **Source Tracking** - Shows which JS file each finding came from
-- **Live Search** - Filter results in real-time
-- **Copy Function** - Copy individual or all findings to clipboard
-- **JSON Export** - Export all findings to JSON file
+- **Parallel Fetching** - Fast concurrent URL fetching with configurable concurrency
+- **Multiple Formats** - Text, JSON, CSV, plain output
 
 ## Installation
 
-1. Download [Jython standalone JAR](https://www.jython.org/download)
-2. In Burp Suite: `Extensions > Extensions-Settings > Python Environment`
-3. Set the Jython JAR path
-4. `Extensions > Installed > Add`
-5. Select `Python` and browse to `js_analyzer.py`
+```bash
+git clone https://github.com/Elizarfish/JSAnalyzer.git
+cd JSAnalyzer/cli
+```
 
 ## Usage
 
-1. **Browse** websites with your browser proxied through Burp Suite
-2. **Right-click** on any raw(s) containing JS response in (either of following tabs):
-   - Proxy > HTTP history
-   - Target > Site map
-   - Repeater
-3. Select **"Analyze JS with JS Analyzer"**
-4. Check the **JS Analyzer** tab for results
+### Basic
 
-You can select multiple requests from HTTP history or Dashboard and send it all together to JS Analayzer.
+```bash
+# Analyze local file
+python3 jsanalyzer.py app.js
 
-## What It Detects
+# Analyze multiple files
+python3 jsanalyzer.py *.js
 
-### Endpoints
-| Pattern | Example |
-|---------|---------|
-| API paths | `/api/v1/users`, `/api/v2/auth` |
-| REST endpoints | `/rest/data`, `/graphql` |
-| OAuth/Auth | `/oauth2/token`, `/auth/login`, `/callback` |
-| Admin routes | `/admin`, `/dashboard`, `/internal` |
-| Well-known | `/.well-known/openid-configuration` |
+# Analyze from URL
+python3 jsanalyzer.py -u https://example.com/app.js
 
-### Secrets
+# Read from stdin
+cat app.js | python3 jsanalyzer.py -
+```
+
+### Pentest Pipeline (katana/gau)
+
+```bash
+# Pipe from katana
+katana -u target.com -jc | python3 jsanalyzer.py --stdin-urls -E -o plain
+
+# Pipe from gau
+gau target.com | python3 jsanalyzer.py --stdin-urls -o json -f results.json
+
+# From URL list file
+python3 jsanalyzer.py -u js_urls.txt -c 30 -o json
+```
+
+### Full Workflow
+
+```bash
+# 1. Collect JS URLs with katana
+katana -list domains.txt -jc -d 3 -o js_urls.txt
+
+# 2. Analyze all JS files
+python3 jsanalyzer.py -u js_urls.txt -c 20 -o json -f findings.json
+
+# 3. Get unique endpoints for fuzzing
+python3 jsanalyzer.py -u js_urls.txt -E -o plain | sort -u > endpoints.txt
+```
+
+## Options
+
+```
+Input:
+  files                 JS files to analyze (use - for stdin)
+  -u, --url URL         URL to fetch (or file with URLs)
+  --stdin-urls          Read URLs from stdin (for katana/gau pipe)
+
+Output:
+  -o, --output FORMAT   text, json, csv, plain (default: text)
+  -f, --file FILE       Write output to file
+  -s, --show-source     Show source for each finding
+  -q, --quiet           Quiet mode
+
+Filters:
+  -E, --endpoints-only  Only endpoints
+  -U, --urls-only       Only URLs
+  -S, --secrets-only    Only secrets
+  -M, --emails-only     Only emails
+  -F, --files-only      Only file references
+
+Performance:
+  -c, --concurrency N   Parallel URL fetches (default: 10)
+  --timeout SECONDS     Request timeout (default: 30)
+```
+
+## Output Examples
+
+### Text (default)
+```
+[Endpoints] (3)
+──────────────────────────────────────────────────
+  /api/v1/users
+  /oauth2/authorize
+  /admin/settings
+
+[Secrets] (1)
+──────────────────────────────────────────────────
+  eyJhbGciOi...sw5c [JWT]
+```
+
+### JSON
+```bash
+python3 jsanalyzer.py app.js -o json
+```
+
+### Plain (for piping)
+```bash
+python3 jsanalyzer.py app.js -E -o plain | sort -u | httpx -silent
+```
+
+## Secret Patterns
+
 | Type | Pattern |
 |------|---------|
 | AWS Access Key | `AKIA[0-9A-Z]{16}` |
 | Google API Key | `AIza[0-9A-Za-z\-_]{35}` |
-| Stripe Live Key | `sk_live_[0-9a-zA-Z]{24,}` |
+| Stripe Key | `sk_live_[0-9a-zA-Z]{24,}` |
 | GitHub PAT | `ghp_[0-9a-zA-Z]{36}` |
 | Slack Token | `xox[baprs]-...` |
 | JWT | `eyJ...` |
-| Private Keys | `-----BEGIN PRIVATE KEY-----` |
-| Database URLs | `mongodb://`, `postgres://`, `mysql://` |
+| OpenAI Key | `sk-[a-zA-Z0-9]{48}` |
+| Private Key | `-----BEGIN PRIVATE KEY-----` |
+| MongoDB URI | `mongodb://...` |
+| PostgreSQL URI | `postgres://...` |
 
-#Note: Feel free to fork and add more secrets detections as required. 
-
-### Noise Filtering
-The extension automatically filters out:
-- XML namespaces (`schemas.openxmlformats.org`, `www.w3.org`)
-- Module imports (`./`, `../`, `@angular/`, etc.)
-- PDF internal paths (`/Type`, `/Font`, `/Filter`)
-- Excel/XML paths (`xl/`, `docProps/`, `worksheets/`)
-- Locale files (`en.js`, `fr-ca.js`)
-- Crypto library internals (`sha.js`, `aes`, `bn.js`)
-
-### Files
-Detects references to sensitive file types:
-| Category | Extensions |
-|----------|------------|
-| Data | `.sql`, `.csv`, `.xlsx`, `.json`, `.xml`, `.yaml` |
-| Config | `.env`, `.conf`, `.ini`, `.cfg`, `.config` |
-| Backup | `.bak`, `.backup`, `.old`, `.orig` |
-| Certs | `.key`, `.pem`, `.crt`, `.p12`, `.pfx` |
-| Docs | `.pdf`, `.doc`, `.docx` |
-| Archives | `.zip`, `.tar`, `.gz` |
-| Scripts | `.sh`, `.bat`, `.ps1`, `.py` |
-
-## Standalone Engine
-
-For use in your own Python projects or APIs:
+## Programmatic Usage
 
 ```python
-from js_analyzer_engine import JSAnalyzerEngine
+from cli.engine import JSAnalyzerEngine
 
 engine = JSAnalyzerEngine()
-results = engine.analyze(javascript_content)
+results = engine.analyze(js_content, source="app.js")
 
-print(results["endpoints"])  # ['/api/v1/users', ...]
-print(results["urls"])       # ['https://api.example.com', ...]
-print(results["secrets"])    # [{'type': 'AWS Key', 'value': '...', 'masked': '...'}, ...]
-print(results["emails"])     # ['admin@company.com', ...]
+print(results["endpoints"])  # [{"value": "/api/v1/users", "source": "app.js"}, ...]
+print(results["secrets"])    # [{"value": "...", "type": "JWT", "masked": "..."}, ...]
 ```
-
-### Flask API Example
-
-```python
-from flask import Flask, request, jsonify
-from js_analyzer_engine import JSAnalyzerEngine
-
-app = Flask(__name__)
-engine = JSAnalyzerEngine()
-
-@app.route('/analyze', methods=['POST'])
-def analyze():
-    content = request.json.get('content', '')
-    results = engine.analyze(content)
-    return jsonify(results)
-
-if __name__ == '__main__':
-    app.run(port=5000)
-```
-
-## File Structure
-
-```
-JSextension/
-├── js_analyzer.py          # Main Burp extension entry point
-├── ui/
-│   ├── __init__.py
-│   └── results_panel.py    # Burp UI panel
-├── README.md
-└── LICENSE
-```
-
-## Contributing
-
-Contributions are welcome! Feel free to:
-- Add new secret patterns
-- Improve noise filtering
-- Add new endpoint patterns
-- Report bugs or issues
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) file.
-
-## Credits
-
-Inspired by: 
-- [LinkFinder](https://github.com/GerbenJavado/LinkFinder) - Endpoint detection regex
-- [TruffleHog](https://github.com/trufflesecurity/trufflehog) - Secret patterns
-
-## Author
-
-Jenish Sojitra (https://x.com/_jensec)
-
-Created with ❤️ for the InfoSec and Tech community.
+MIT

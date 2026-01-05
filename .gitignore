@@ -23,3 +23,7 @@ Thumbs.db
 
 # Test files
 test_*.js
+
+# Claude flow
+.claude-flow/
+.swarm/
